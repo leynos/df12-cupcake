@@ -1,4 +1,4 @@
-.PHONY: all check check-fmt test-policies lint-md help
+.PHONY: all check check-fmt test-policies lint-md lint-mermaid help
 
 POLICY_DIRS := .cupcake/system .cupcake/policies/claude
 TEST_DIR := tests/policies
@@ -6,7 +6,7 @@ MD_FILES := README.md docs/*.md
 
 all: check ## Run every available check
 
-check: check-fmt test-policies lint-md ## Run format check, policy tests and Markdown lint
+check: check-fmt test-policies lint-md lint-mermaid ## Run all checks
 
 help: ## Show available targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | \
@@ -37,3 +37,8 @@ lint-md: ## Lint Markdown with markdownlint-cli2
 	@command -v markdownlint-cli2 >/dev/null 2>&1 || \
 		{ echo "error: markdownlint-cli2 not on PATH" >&2; exit 1; }
 	markdownlint-cli2 $(MD_FILES)
+
+lint-mermaid: ## Validate Mermaid diagrams with nixie
+	@command -v nixie >/dev/null 2>&1 || \
+		{ echo "error: nixie not on PATH" >&2; exit 1; }
+	nixie $(MD_FILES)
