@@ -141,5 +141,75 @@ deny contains decision if {
 	)
 }
 
+# PID 1 is init. Signalling it is never an agent's business, and an orphaned
+# process's parent can be PID 1, so walking up `ps` output can lead here.
+deny contains decision if {
+	input.hook_event_name == "PreToolUse"
+	input.tool_name == "Bash"
+	some seg in sh.segments(_command)
+	sh.runs(seg, "kill")
+	args := sh.args_after(seg, "kill")
+	some i, t in args
+	t == "1"
+	not _is_option_value(args, i)
+	decision := _deny(
+		"DF12-KILL-008",
+		"Blocked: `kill 1` signals init (PID 1), which no agent owns.",
+	)
+}
+
+# --- ending the user session --------------------------------------------------
+
+# systemctl verbs that stop the whole manager they are sent to. With `--user`
+# that is every user service on the host: Lody, the build queue, the proxy and
+# every other agent.
+session_verbs := {"exit", "halt", "poweroff", "reboot", "kexec", "soft-reboot", "suspend", "hibernate"}
+
+session_targets := {"exit.target", "shutdown.target", "halt.target", "poweroff.target", "reboot.target", "kexec.target", "soft-reboot.target"}
+
+loginctl_verbs := {"terminate-user", "kill-user", "terminate-session", "kill-session", "terminate-seat", "poweroff", "reboot", "halt"}
+
+deny contains decision if {
+	input.hook_event_name == "PreToolUse"
+	input.tool_name == "Bash"
+	some seg in sh.segments(_command)
+	sh.runs(seg, "systemctl")
+	args := sh.args_after(seg, "systemctl")
+	_ends_session(args)
+	decision := _deny(
+		"DF12-KILL-009",
+		"Blocked: this `systemctl` command stops a whole service manager; with `--user` it stops every user service and every agent on the host.",
+	)
+}
+
+deny contains decision if {
+	input.hook_event_name == "PreToolUse"
+	input.tool_name == "Bash"
+	some seg in sh.segments(_command)
+	sh.runs(seg, "loginctl")
+	_verb(sh.args_after(seg, "loginctl")) in loginctl_verbs
+	decision := _deny(
+		"DF12-KILL-009",
+		"Blocked: this `loginctl` command ends a login session or a whole user's processes, including every other agent's.",
+	)
+}
+
+# The first word that is not an option.
+_verb(args) := [a | some a in args; not startswith(a, "-")][0]
+
+_ends_session(args) if _verb(args) in session_verbs
+
+_ends_session(args) if {
+	_verb(args) in {"start", "isolate", "restart"}
+	some a in args
+	a in session_targets
+}
+
+_ends_session(args) if {
+	_verb(args) in {"stop", "kill", "restart"}
+	some a in args
+	regex.match(`^user@[0-9]+\.service$|^user-[0-9]+\.slice$`, a)
+}
+
 # `-s SIG` and `-n NUM` take the next word as their value.
 _is_option_value(args, i) if args[i - 1] in {"-s", "-n"}

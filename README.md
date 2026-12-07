@@ -13,13 +13,14 @@ evaluation harness is a design only.
 Every agent on the host runs as the same Unix user. The policies target
 Claude Code `PreToolUse` events:
 
-| Policy               | Stops                                                                               |
-| -------------------- | ----------------------------------------------------------------------------------- |
-| `df12_process_kill`  | `pkill`, `killall`, `fuser -k`, `xargs kill`, `kill -1`, `kill 0`, wrapped PIDs     |
-| `df12_tmp_build`     | Build trees under `/tmp` (`--target-dir`, `CARGO_TARGET_DIR`, `cd /tmp && cargo`)   |
-| `df12_merge_bypass`  | Direct API merges, `direct_merge`, `gh pr merge --admin`; asks before a plain merge |
-| `df12_gate_dispatch` | Commit-gate tasks handed to any subagent other than `scrutineer`                    |
-| `df12_gate_runner`   | Full `make` gates run from Bash inside a subagent other than `scrutineer`           |
+| Policy                | Stops                                                                               |
+| --------------------- | ----------------------------------------------------------------------------------- |
+| `df12_process_kill`   | `pkill`, `killall`, `fuser -k`, `xargs kill`, `kill -1`, `kill 0`, wrapped PIDs     |
+| `df12_protected_pids` | `kill` aimed at init or the systemd user manager (needs a signal)                   |
+| `df12_tmp_build`      | Build trees under `/tmp` (`--target-dir`, `CARGO_TARGET_DIR`, `cd /tmp && cargo`)   |
+| `df12_merge_bypass`   | Direct API merges, `direct_merge`, `gh pr merge --admin`; asks before a plain merge |
+| `df12_gate_dispatch`  | Commit-gate tasks handed to any subagent other than `scrutineer`                    |
+| `df12_gate_runner`    | Full `make` gates run from Bash inside a subagent other than `scrutineer`           |
 
 Each denial tells the agent why and what to do instead.
 [docs/policy-design.md](docs/policy-design.md) gives the rationale, the test

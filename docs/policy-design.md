@@ -79,9 +79,11 @@ Facts below were checked against the Cupcake repository at commit
   attaches the contents of an executed script, is off by
   default.[^claude-harness][^preprocess]
 - **Signals.** Programs that Cupcake runs before evaluation, with the event on
-  standard input. Their output appears as `input.signals.<name>`. None of
-  these drafts needs one, but the open questions below suggest
-  some.[^signals]
+  standard input. Their output appears as `input.signals.<name>`. JSON
+  output is parsed; plain text arrives as a string. Executables in
+  `.cupcake/signals/` are discovered by file name. Only
+  `df12_protected_pids` uses one; the open questions below suggest
+  others.[^signals]
 - **Validation and testing.** `cupcake verify --harness claude` checks
   configuration and compiles the policies; `cupcake eval --harness claude`
   evaluates one event from standard input. The documentation does not
@@ -160,15 +162,17 @@ work, and there is always a safer alternative. `halt` would also discard this
 agent's work for no extra protection, and `ask` would become a denial in a
 headless run anyway while adding a prompt in interactive use.
 
-| Rule ID         | Denies                                                                 |
-| --------------- | ---------------------------------------------------------------------- |
-| `DF12-KILL-001` | `pkill`, `killall`, `killall5`, `skill`, `snice` in command position   |
-| `DF12-KILL-002` | `fuser -k` (and combined flags such as `-km`)                          |
-| `DF12-KILL-003` | `kill` with a target of `-1`, `0` or `-0` in any position              |
-| `DF12-KILL-004` | `kill` with a literal negative target (process group) after the signal |
-| `DF12-KILL-005` | `kill` with a PID of 2147483648 or more (wraps; 4294967295 is `-1`)    |
-| `DF12-KILL-006` | `kill $(pgrep ...)`, `` kill `pidof ...` `` and similar searches       |
-| `DF12-KILL-007` | `... \| xargs kill`, whatever feeds it                                 |
+| Rule ID         | Denies                                                                                                                                                               |
+| --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DF12-KILL-001` | `pkill`, `killall`, `killall5`, `skill`, `snice` in command position                                                                                                 |
+| `DF12-KILL-002` | `fuser -k` (and combined flags such as `-km`)                                                                                                                        |
+| `DF12-KILL-003` | `kill` with a target of `-1`, `0` or `-0` in any position                                                                                                            |
+| `DF12-KILL-004` | `kill` with a literal negative target (process group) after the signal                                                                                               |
+| `DF12-KILL-005` | `kill` with a PID of 2147483648 or more (wraps; 4294967295 is `-1`)                                                                                                  |
+| `DF12-KILL-006` | `kill $(pgrep ...)`, `` kill `pidof ...` `` and similar searches                                                                                                     |
+| `DF12-KILL-007` | `... \| xargs kill`, whatever feeds it                                                                                                                               |
+| `DF12-KILL-008` | `kill` with target `1` (init) in any target position                                                                                                                 |
+| `DF12-KILL-009` | `systemctl` exit/halt/poweroff/reboot verbs, starting or isolating an exit or shutdown target, stopping or killing `user@N.service`; `loginctl` terminate/kill verbs |
 
 **Agent-facing message.** Each reason states the specific problem, then:
 
@@ -197,12 +201,70 @@ read-only `pgrep`.
   `kill $(pgrep -f ...)`; `` kill -9 `pidof cargo` ``;
   `pgrep ... | xargs kill`; `ps aux | grep | awk | xargs -r kill -9`;
   `xargs -I {} kill {}`.
+- Denied (added 7 December 2026): `kill 1`; `kill -TERM 1`; `kill 4242 1`;
+  `systemctl --user exit`; `sudo systemctl poweroff`;
+  `systemctl --user start exit.target`;
+  `systemctl --user isolate shutdown.target`;
+  `sudo systemctl stop user@1000.service`;
+  `systemctl kill user@1000.service`; `loginctl terminate-user leynos`;
+  `loginctl kill-session 3`.
 - Allowed: `kill 12345`; `kill -9 12345`; `kill -s TERM 12345`;
   `sleep 60 & pid=$!; kill "$pid"`; `kill $!`; `kill %1`;
   `kill -- -"$pgid"`; `kill 2147483647`; `kill -l`; `timeout 60 make test`;
   `pgrep -a -u "$(id -u)" name`; `grep -rn pkill docs/`; a commit message
   mentioning `pkill -f`; `echo "never run killall"`; `ls ~/.claude/skills`;
-  a `Read` of a file named `pkill.md`.
+  a `Read` of a file named `pkill.md`; `kill -n 1 12345`; `kill 11 21 101`;
+  `systemctl --user restart surplus-retry`;
+  `systemctl status user@1000.service`;
+  `systemctl --user show -p MainPID --value`;
+  `loginctl show-user 1000 -p Linger`.
+
+### Signals to init and the service manager
+
+File: `.cupcake/policies/claude/df12_protected_pids.rego`, package
+`cupcake.policies.df12_protected_pids`, routed to `PreToolUse` on `Bash`
+with `required_signals: ["df12_protected_pids"]`. Rule `DF12-KILL-010`.
+
+**Incident, 6 December 2026.** An agent cleaning up its own leftover
+`trybuild` processes walked up `ps` output: `rustc` → `cargo` →
+`graphql_codegen_ui` → PID 2689064. Its reasoning called that PID "the stale
+cargo test process" and planned to "kill 2689064 and descendants". Its own
+`ps` then showed `/usr/lib/systemd/systemd --user`. Seven seconds later the
+user manager logged `Activating special unit exit.target` and stopped every
+user service: Lody and all its agents, the build queue, the proxy and the
+comment queue. The command itself was never written to the transcript.
+
+The trap is general. When a process's parent exits, Linux reparents it to the
+nearest subreaper, which for user processes is the systemd user manager. So
+the parent of any orphan is the manager, and a SIGTERM to the user manager is
+its request to exit. The PID is different on every host and after every
+restart, so a static rule cannot name it.
+
+**Signal.** `.cupcake/signals/df12_protected_pids.sh` prints
+`{"pids": [...]}`: PID 1, `systemctl --user show -p MainPID --value`, and
+every process named `systemd`. It reads the event first and, when the
+command does not contain `kill`, prints an empty list without touching the
+process table, so the cost on ordinary Bash calls is one small process.
+
+**Rule.** Deny `kill` when any numeric target, or the process group named
+by a negative target, is in that list. The reason explains reparenting and
+repeats the "kill only PIDs you recorded" advice.
+
+**Fails open.** A missing or failed signal yields an empty list, and the
+policy allows. `DF12-KILL-008` still covers PID 1 statically.
+
+**Known gaps.** A PID held in a variable (`kill "$ppid"`) or produced by
+command substitution is not resolved, although `kill $(ps ...)` is already
+denied by `DF12-KILL-006`. The signal reads the process table when the
+policy runs, so a manager that restarts between evaluation and execution
+could have a new PID.
+
+**Test cases** (`tests/policies/df12_protected_pids_test.rego`): denied —
+the incident `kill -TERM 2689064`, `kill 2689064`, the manager among other
+PIDs, as a negative group target, with `-s KILL`, after a `ps` in the same
+command, and `kill -HUP 1`; allowed — another PID, `kill -n 1 <pid>`,
+`kill "$pid"`, a `ps` of the manager, and any command when the signal is
+absent.
 
 **False-positive risks.**
 

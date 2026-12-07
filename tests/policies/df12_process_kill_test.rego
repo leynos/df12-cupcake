@@ -85,6 +85,32 @@ test_ps_grep_xargs_kill if denied("ps aux | grep cargo | awk '{print $2}' | xarg
 
 test_xargs_I_kill if denied("pgrep x | xargs -I {} kill {}")
 
+test_kill_init if denied("kill 1")
+
+test_kill_term_init if denied("kill -TERM 1")
+
+test_kill_init_among_pids if denied("kill 4242 1")
+
+test_systemctl_user_exit if denied("systemctl --user exit")
+
+test_sudo_systemctl_poweroff if denied("sudo systemctl poweroff")
+
+test_systemctl_user_start_exit_target if denied("systemctl --user start exit.target")
+
+test_systemctl_isolate_shutdown if denied("systemctl --user isolate shutdown.target")
+
+test_systemctl_stop_user_manager if denied("sudo systemctl stop user@1000.service")
+
+test_systemctl_kill_user_manager if denied("systemctl kill user@1000.service")
+
+test_loginctl_terminate_user if denied("loginctl terminate-user leynos")
+
+test_loginctl_kill_session if denied("loginctl kill-session 3")
+
+test_init_rule_id if "DF12-KILL-008" in ids("kill -9 1")
+
+test_session_rule_id if "DF12-KILL-009" in ids("systemctl --user exit")
+
 test_incident_rule_id if "DF12-KILL-001" in ids(`pkill -f 'seq 1 120'`)
 
 test_reason_names_alternative if {
@@ -112,6 +138,18 @@ test_kill_own_group_variable if not denied(`kill -- -"$pgid"`)
 test_kill_largest_valid_pid if not denied("kill 2147483647")
 
 test_kill_list_signals if not denied("kill -l")
+
+test_kill_signal_number_one if not denied("kill -n 1 12345")
+
+test_kill_pid_ending_in_one if not denied("kill 11 21 101")
+
+test_systemctl_restart_service if not denied("systemctl --user restart surplus-retry")
+
+test_systemctl_status_user_manager if not denied("systemctl status user@1000.service")
+
+test_systemctl_show if not denied("systemctl --user show -p MainPID --value")
+
+test_loginctl_show_user if not denied("loginctl show-user 1000 -p Linger")
 
 test_timeout if not denied("timeout 60 make test")
 
